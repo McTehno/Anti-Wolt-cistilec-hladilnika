@@ -27,6 +27,7 @@ from food_prices.processor import PriceDataProcessor
 from food_prices.client import SiStatClient
 from food_prices.ai_advisor import OpenRouterAiService, AiRecipeRecommendation
 from food_prices.grpc_client import AntiWoltGrpcClient
+from food_prices.pipe_client import AntiWoltPipeClient, PipeUnavailableError
 
 # Konfiguracija beleženja
 logging.basicConfig(level=logging.INFO)
@@ -40,10 +41,11 @@ app = Flask(
     static_folder=os.path.join(BASE_DIR, "static")
 )
 
-# Inicializacija procesorja za metapodatke/osveževanje, AI storitve ter gRPC odjemalca (stub)
+# Inicializacija procesorja za metapodatke/osveževanje, AI storitve, gRPC ter Named Pipe odjemalca
 processor = PriceDataProcessor()
 ai_service = OpenRouterAiService()
 grpc_client = AntiWoltGrpcClient()
+pipe_client = AntiWoltPipeClient()
 
 
 def _format_grpc_error(err: grpc.RpcError) -> tuple[str, int]:
@@ -83,6 +85,74 @@ def get_grpc_status():
         "connected": available,
         "target": grpc_client.target,
     })
+
+
+@app.route('/api/pipe-status', methods=['GET'])
+def get_pipe_status():
+    """REST API: Preveri, ali je strežniški proces poimenovane cevi (Named Pipe) dosegljiv."""
+    status_info = pipe_client.get_status()
+    return jsonify({
+        "status": "success",
+        **status_info,
+    })
+
+
+@app.route('/api/pipe/match-recipes', methods=['POST'])
+def pipe_match_recipes():
+    """
+    REST -> Named Pipe: Pošlje sestavine iz hladilnika strežniškemu procesu prek
+    poimenovane cevi (`\\\\.\\pipe\\anti_wolt_matcher`) in vrne ujemajoče recepte.
+    """
+    try:
+        payload = request.get_json() or {}
+        raw_ingredients = payload.get('ingredients', '')
+        if isinstance(raw_ingredients, str):
+            ingredients = [item.strip() for item in raw_ingredients.split(',') if item.strip()]
+        elif isinstance(raw_ingredients, list):
+            ingredients = [str(item).strip() for item in raw_ingredients if str(item).strip()]
+        else:
+            ingredients = []
+
+        include_fridge = bool(payload.get('include_fridge', False))
+        category = str(payload.get('category', 'vse')).strip() or 'vse'
+        limit = int(payload.get('limit', 6))
+
+        if not ingredients and not include_fridge:
+            return jsonify({
+                "status": "error",
+                "message": "Vnesite vsaj eno sestavino ali označite vključitev zaloge iz hladilnika (zivila.xml)."
+            }), 400
+
+        pipe_response = pipe_client.match_recipes(
+            ingredients=ingredients,
+            include_fridge=include_fridge,
+            category=category,
+            limit=limit,
+        )
+
+        if pipe_response.get("status") != "ok":
+            return jsonify({
+                "status": "error",
+                "message": pipe_response.get("message", "Napaka na strežniku poimenovane cevi.")
+            }), 400
+
+        return jsonify({
+            "status": "success",
+            "transport": "Named Pipe",
+            "data": pipe_response,
+        })
+    except PipeUnavailableError as err:
+        logger.warning(f"Named Pipe strežnik nedosegljiv: {err}")
+        return jsonify({
+            "status": "error",
+            "unavailable": True,
+            "message": str(err),
+        }), 503
+    except ValueError as ve:
+        return jsonify({"status": "error", "message": f"Neveljavni parametri: {ve}"}), 400
+    except Exception as exc:
+        logger.error(f"Napaka pri komunikaciji prek poimenovane cevi: {exc}")
+        return jsonify({"status": "error", "message": str(exc)}), 500
 
 
 @app.route('/api/metadata', methods=['GET'])

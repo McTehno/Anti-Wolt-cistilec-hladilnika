@@ -295,4 +295,24 @@ python -m food_prices.grpc_server
 python -m food_prices.app
 ```
 
+---
+
+## 12. Praktična naloga: Poimenovane cevi (Named Pipes)
+
+V sklopu naloge za medprocesno komunikacijo prek poimenovanih cevi je implementiran samostojen strežniški proces [`food_prices/pipe_server.py`](food_prices/pipe_server.py) z odjemalcem [`food_prices/pipe_client.py`](food_prices/pipe_client.py).
+
+- **Sistemski mehanizem:** Python `multiprocessing.connection` (`family="AF_PIPE"`) na naslovu `\\.\pipe\anti_wolt_matcher` (prave Windows poimenovane cevi).
+- **Domenski podatki:** Flask aplikacija prek poimenovane cevi pošilja sestavine uporabnika, izbrano kategorijo in vklop zaloge iz [`data/zivila.xml`](data/zivila.xml). Strežnik izvede ujemanje nad lokalno bazo 50 slovenskih receptov ([`recipe_scraper/data/recipes.json`](recipe_scraper/data/recipes.json)), oceni prihranek napram dostavi in vrne rezultat skupaj s svojim `PID` in časom obdelave.
+- **Odpornost na nedostopnost:** Če strežnik poimenovane cevi ni zagnan, odjemalec izvede kratke ponovne poskuse (`retry`), vrne nadzorovano napako (HTTP `503`), ostala nadzorna plošča pa deluje nemoteno in samodejno zazna proces, ko je zagnan.
+
+### 12.1 Zagon
+```bash
+# Terminal 1: Strežnik poimenovane cevi
+python -m food_prices.pipe_server
+
+# Terminal 2: Flask spletni vmesnik (http://127.0.0.1:5000)
+python -m food_prices.app
+```
+
+
 

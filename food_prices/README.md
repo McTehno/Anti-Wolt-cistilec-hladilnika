@@ -51,7 +51,9 @@ food_prices/
 ├── ai_advisor.py        # LLM storitev (OpenRouter / NVIDIA Nemotron 3 Ultra) & deserializacija v Python razred
 ├── grpc_server.py       # Samostojni gRPC strežnik (AntiWoltService na portu 50051)
 ├── grpc_client.py       # gRPC odjemalec (stub), ki ga uporablja Flask
-├── app.py               # Spletni strežnik (Flask) kot gRPC odjemalec + SSE most za brskalnik
+├── pipe_server.py       # Samostojni strežnik poimenovane cevi (\\.\pipe\anti_wolt_matcher)
+├── pipe_client.py       # Odjemalec poimenovane cevi z obravnavo nedostopnosti in retry logiko
+├── app.py               # Spletni strežnik (Flask) kot gRPC/Named Pipe odjemalec + SSE most za brskalnik
 ├── requirements.txt     # Odvisnosti modula
 │
 ├── protos/

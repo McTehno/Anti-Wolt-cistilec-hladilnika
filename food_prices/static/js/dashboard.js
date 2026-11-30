@@ -22,10 +22,11 @@ let activeInflationStream = null;
 document.addEventListener('DOMContentLoaded', async () => {
     console.log("Inicializacija nadzorne plošče Anti-Wolt ...");
 
-    // 1. Naloži začetne metapodatke (leta, kategorije) in preveri gRPC povezavo
+    // 1. Naloži začetne metapodatke (leta, kategorije) ter preveri gRPC in Named Pipe povezavo
     await Promise.all([
         initMetadataAndFilters(),
-        checkGrpcStatus()
+        checkGrpcStatus(),
+        checkPipeStatus()
     ]);
 
     // 2. Dinamično napolni grafe in tabelo ob nalaganju (podatki pridejo prek gRPC)
@@ -67,6 +68,39 @@ async function checkGrpcStatus() {
     } catch (err) {
         console.error("Napaka pri preverjanju gRPC stanja:", err);
         text.textContent = 'gRPC napaka';
+    }
+}
+
+/**
+ * Preveri dosegljivost strežniškega procesa poimenovane cevi (Named Pipe) in posodobi UI značko.
+ */
+async function checkPipeStatus() {
+    const badge = document.getElementById('pipe-status-badge');
+    const dot = document.getElementById('pipe-status-dot');
+    const text = document.getElementById('pipe-status-text');
+    const unavailableBox = document.getElementById('pipe-unavailable-box');
+    if (!badge || !dot || !text) return false;
+
+    try {
+        const resp = await fetch('/api/pipe-status');
+        const json = await resp.json();
+
+        if (json.connected) {
+            badge.className = 'inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-amber-900/90 text-amber-100 border border-amber-400';
+            dot.className = 'w-2 h-2 mr-1.5 bg-amber-300 rounded-full animate-pulse';
+            text.textContent = `Named Pipe (PID ${json.server_pid})`;
+            if (unavailableBox) unavailableBox.classList.add('hidden');
+            return true;
+        } else {
+            badge.className = 'inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-slate-800 text-amber-200 border border-amber-500/70';
+            dot.className = 'w-2 h-2 mr-1.5 bg-amber-400 rounded-full';
+            text.textContent = 'Named Pipe čaka';
+            return false;
+        }
+    } catch (err) {
+        console.error("Napaka pri preverjanju Named Pipe stanja:", err);
+        text.textContent = 'Named Pipe napaka';
+        return false;
     }
 }
 
@@ -589,6 +623,9 @@ function setupEventListeners() {
 
     // 6. Povezava realnočasovnega gRPC streaming pregleda podražitev (SSE / EventSource)
     initInflationStream();
+
+    // 7. Povezava lokalnega iskalnika receptov prek poimenovane cevi (Named Pipe)
+    initNamedPipeMatcher();
 }
 
 /**
@@ -975,6 +1012,144 @@ function initInflationStream() {
             }
         };
     });
+}
+
+
+/**
+ * Inicializira obrazec in tiho spremljanje stanja za komunikacijo prek Windows poimenovane cevi.
+ */
+function initNamedPipeMatcher() {
+    const form = document.getElementById('pipe-match-form');
+    const inputEl = document.getElementById('pipe-ingredients-input');
+    const categoryEl = document.getElementById('pipe-category-select');
+    const fridgeEl = document.getElementById('pipe-include-fridge');
+    const btnSearch = document.getElementById('btn-pipe-search');
+    const btnIcon = document.getElementById('btn-pipe-icon');
+    const btnText = document.getElementById('btn-pipe-text');
+    const btnRetry = document.getElementById('btn-pipe-retry');
+    const unavailableBox = document.getElementById('pipe-unavailable-box');
+    const unavailableMsg = document.getElementById('pipe-unavailable-msg');
+    const resultsContainer = document.getElementById('pipe-results-container');
+    const metaBadge = document.getElementById('pipe-meta-badge');
+    const metaPid = document.getElementById('pipe-meta-pid');
+    const metaTime = document.getElementById('pipe-meta-time');
+
+    if (!form || !resultsContainer) return;
+
+    async function runPipeQuery() {
+        btnSearch.disabled = true;
+        btnIcon.className = 'fa-solid fa-spinner fa-spin mr-1.5';
+        btnText.textContent = 'Pošiljam ...';
+
+        try {
+            const resp = await fetch('/api/pipe/match-recipes', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    ingredients: inputEl.value,
+                    category: categoryEl.value,
+                    include_fridge: fridgeEl.checked,
+                    limit: 6
+                })
+            });
+            const json = await resp.json();
+
+            if (!resp.ok || json.status !== 'success') {
+                if (resp.status === 503 || json.unavailable) {
+                    unavailableMsg.textContent = json.message || 'Strežnik poimenovane cevi trenutno ni na voljo.';
+                    unavailableBox.classList.remove('hidden');
+                    await checkPipeStatus();
+                } else {
+                    resultsContainer.innerHTML = `
+                        <div class="col-span-full bg-rose-50 border border-rose-200 rounded-lg p-4 text-xs text-rose-700">
+                            ${escapeHtml(json.message || 'Napaka pri iskanju receptov.')}
+                        </div>`;
+                }
+                return;
+            }
+
+            unavailableBox.classList.add('hidden');
+            const data = json.data;
+            if (metaBadge && metaPid && metaTime) {
+                metaPid.textContent = data.server_pid;
+                metaTime.textContent = `${data.processing_ms} ms`;
+                metaBadge.classList.remove('hidden');
+            }
+            await checkPipeStatus();
+
+            const matches = data.matches || [];
+            if (matches.length === 0) {
+                resultsContainer.innerHTML = `
+                    <div class="col-span-full bg-white rounded-lg border border-slate-200 p-6 text-center text-xs text-slate-500">
+                        Za izbrano kombinacijo sestavin in kategorije ni bilo najdenih ujemajočih receptov.
+                    </div>`;
+                return;
+            }
+
+            resultsContainer.innerHTML = '';
+            matches.forEach(item => {
+                const usedTags = (item.used_ingredients || [])
+                    .map(ing => `<span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px]">${escapeHtml(ing)}</span>`)
+                    .join(' ');
+                const missedTags = (item.missed_ingredients || [])
+                    .map(ing => `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200 text-[10px]">${escapeHtml(ing)}</span>`)
+                    .join(' ');
+                const xmlBadge = item.uses_fridge_xml
+                    ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold">Zero-Waste XML</span>`
+                    : '';
+
+                const card = document.createElement('div');
+                card.className = 'bg-white rounded-lg border border-slate-200 p-4 shadow-sm flex flex-col justify-between space-y-3';
+                card.innerHTML = `
+                    <div>
+                        <div class="flex items-center justify-between gap-2 mb-1.5">
+                            <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold">
+                                ${item.match_percent.toFixed(0)} % ujemanje
+                            </span>
+                            ${xmlBadge}
+                            <span class="text-[11px] text-slate-400 font-mono">${escapeHtml(item.prep_time)}</span>
+                        </div>
+                        <h3 class="text-sm font-bold text-slate-800 leading-snug">
+                            <a href="${escapeHtml(item.url)}" target="_blank" class="hover:text-amber-700 transition">
+                                ${escapeHtml(item.title)}
+                            </a>
+                        </h3>
+                        <p class="text-[11px] text-slate-500 mt-1">
+                            Porabljeno: <strong class="text-emerald-700">${item.used_count}</strong> |
+                            Manjka: <strong class="text-slate-700">${item.missed_count}</strong>
+                        </p>
+                        <div class="mt-2 flex flex-wrap gap-1">${usedTags}</div>
+                        ${missedTags ? `<div class="mt-1.5 flex flex-wrap gap-1">${missedTags}</div>` : ''}
+                    </div>
+                    <div class="pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs">
+                        <span class="text-slate-500">Prihranek proti dostavi:</span>
+                        <span class="font-bold text-emerald-600">+${item.savings_eur.toFixed(2)} €</span>
+                    </div>
+                `;
+                resultsContainer.appendChild(card);
+            });
+        } catch (err) {
+            console.error('Napaka pri Named Pipe poizvedbi:', err);
+            unavailableMsg.textContent = 'Povezava s strežnikom ni uspela. Preverite, ali tečeta aplikacija in pipe strežnik.';
+            unavailableBox.classList.remove('hidden');
+        } finally {
+            btnSearch.disabled = false;
+            btnIcon.className = 'fa-solid fa-paper-plane mr-1.5';
+            btnText.textContent = 'Poišči prek Cevi';
+        }
+    }
+
+    form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        runPipeQuery();
+    });
+
+    if (btnRetry) {
+        btnRetry.addEventListener('click', runPipeQuery);
+    }
+
+    // Tiho preverjanje stanja cevi na 5 sekund, da se značka samodejno osveži ob naknadnem zagonu procesa
+    setInterval(checkPipeStatus, 5000);
 }
 
 
