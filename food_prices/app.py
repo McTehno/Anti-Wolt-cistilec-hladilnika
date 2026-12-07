@@ -23,6 +23,10 @@ PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
+# Eksplicitno naložimo .env pred inicializacijo odjemalcev in branjem FLASK_* / GRPC_TARGET / ANTI_WOLT_PIPE_NAME
+from food_prices.env_loader import load_project_env
+load_project_env()
+
 from food_prices.processor import PriceDataProcessor
 from food_prices.client import SiStatClient
 from food_prices.ai_advisor import OpenRouterAiService, AiRecipeRecommendation

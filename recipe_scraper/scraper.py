@@ -52,7 +52,7 @@ class RecipeScraper:
         "testenine": "/recepti/seznam/testenine/",
         "zelenjava": "/recepti/seznam/zelenjavne-jedi/",
         "meso": "/recepti/seznam/mesne-jedi/",
-        "enoloncnice": "/recepti/seznam/enloncnice/",
+        "enoloncnice": "/recepti/seznam/enoloncnice/",
         "jajca": "/recepti/seznam/jajcne-jedi/",
         "juhe": "/recepti/seznam/juhe-in-zakuhe/",
         "solate": "/recepti/seznam/solate/",

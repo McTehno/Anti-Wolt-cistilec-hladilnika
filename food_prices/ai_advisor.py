@@ -10,20 +10,13 @@ import requests
 # Konfiguracija beleženja za diagnostiko API klicev
 logger = logging.getLogger(__name__)
 
-# Nalaganje enotne .env datoteke iz korena projekta
-ENV_FILE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".env"))
+# Nalaganje enotne .env datoteke iz korena projekta prek skupnega modula
 try:
-    from dotenv import load_dotenv
-    load_dotenv(dotenv_path=ENV_FILE)
+    from .env_loader import load_project_env
 except ImportError:
-    # Če knjižnica python-dotenv še ni nameščena, preberemo enotno .env datoteko
-    if os.path.exists(ENV_FILE):
-        with open(ENV_FILE, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if line and not line.startswith("#") and "=" in line:
-                    k, v = line.split("=", 1)
-                    os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+    from food_prices.env_loader import load_project_env
+
+load_project_env()
 
 
 @dataclass

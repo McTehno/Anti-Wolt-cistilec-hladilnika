@@ -144,12 +144,12 @@ V sklopu naloge za obdelavo podatkovnih formatov XML in JSON je implementiran mo
 
 ### 7.1 Struktura pripravljenih XML dokumentov
 
-V mapi `podatki/` se nahajata dve povezani XML datoteki:
+V mapi `data/` se nahajata dve povezani XML datoteki:
 
-1. **`podatki/kategorije.xml`**
+1. **`data/kategorije.xml`**
    - Vsebuje 10 kategorij živil (npr. Mlečni izdelki, Sveža zelenjava, Meso in perutnina, Žita in testenine ...).
    - Vsaka kategorija ima unikaten ID atribut (`kat-01`, `kat-02` ...), priporočeno temperaturo shranjevanja, datum zadnje posodobitve ter morebitno opombo (kjer je pri nekaterih polje prazno).
-2. **`podatki/zivila.xml`**
+2. **`data/zivila.xml`**
    - Vsebuje 15 živil z unikatnimi ID atributi (`ziv-01` do `ziv-15`).
    - Povezuje se z dokumentom kategorij prek elementa `<kategorijaId>`.
    - Vključuje količino, enoto mere, ocenjeno ceno v EUR, datum vnosa, rok uporabe (YYYY-MM-DD) ter opombo (z vključenimi praznimi vrednostmi).
@@ -236,11 +236,19 @@ Za uresničitev ključne funkcionalnosti aplikacije – ocene finančnega prihra
 - [`static/js/dashboard.js`](food_prices/static/js/dashboard.js): Asinhrono krmiljenje grafov in interaktivnih filtrov.
 
 ### 9.4 Zagon aplikacije in vizualizacije
+Za delovanje celotne nadzorne plošče (grafi prek gRPC, ujemanje lokalnih receptov prek poimenovane cevi ter spletni vmesnik Flask) zaženite vse tri procese v ločenih terminalih:
+
 ```bash
 # Namestitev odvisnosti
 pip install -r food_prices/requirements.txt
 
-# Zagon spletne nadzorne plošče (dostopno na http://127.0.0.1:5000)
+# Terminal 1: gRPC strežnik (port 50051)
+python -m food_prices.grpc_server
+
+# Terminal 2: Strežnik poimenovane cevi (\\.\pipe\anti_wolt_matcher)
+python -m food_prices.pipe_server
+
+# Terminal 3: Flask spletna nadzorna plošča (dostopno na http://127.0.0.1:5000)
 python -m food_prices.app
 ```
 

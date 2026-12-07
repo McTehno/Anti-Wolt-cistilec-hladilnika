@@ -14,7 +14,7 @@ import re
 import sys
 import time
 import xml.etree.ElementTree as ET
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from multiprocessing.connection import Listener
 from typing import Any, Dict, List, Optional, Tuple
 import json
@@ -29,6 +29,10 @@ if sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8":
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
+
+# Pred branjem ANTI_WOLT_PIPE_NAME naložimo korensko datoteko .env
+from food_prices.env_loader import load_project_env
+load_project_env()
 
 DEFAULT_PIPE_NAME = os.getenv("ANTI_WOLT_PIPE_NAME", r"\\.\pipe\anti_wolt_matcher")
 DEFAULT_AUTHKEY = b"anti-wolt-pipe"
@@ -126,6 +130,36 @@ def load_fridge_xml(path: str = FRIDGE_XML_PATH) -> List[Dict[str, Any]]:
     return items
 
 
+def _is_urgent_fridge_item(
+    f_item: Dict[str, Any],
+    today: Optional[date] = None,
+    days_threshold: int = 7,
+) -> bool:
+    """
+    Preveri, ali je živilo iz hladilnika nujno za porabo.
+
+    Živilo je nujno, če opomba vsebuje ključno besedo nujnosti (`hitro`, `nujno`,
+    `prioriteta`) ali če je rok uporabe (`YYYY-MM-DD`) že potekel oziroma poteče
+    v naslednjih `days_threshold` dneh. Trajna živila z daljšim rokom tako ne
+    dobijo lažne prednosti.
+    """
+    note = (f_item.get("note") or "").lower()
+    if any(keyword in note for keyword in ("hitro", "nujno", "prioriteta")):
+        return True
+
+    expiry_str = (f_item.get("expiry") or "").strip()
+    if not expiry_str:
+        return False
+
+    try:
+        expiry_date = datetime.strptime(expiry_str, "%Y-%m-%d").date()
+    except ValueError:
+        return False
+
+    ref_date = today or date.today()
+    return expiry_date <= ref_date + timedelta(days=days_threshold)
+
+
 class RecipeMatcherPipeService:
     """Storitev za iskanje receptov prek poimenovane cevi na podlagi lokalne baze."""
 
@@ -192,8 +226,8 @@ class RecipeMatcherPipeService:
                 f_name = f_item["name"]
                 if f_name not in user_ingredients:
                     user_ingredients.append(f_name)
-                # Živila s pripisom prioritete ali zgodnjim rokom štejejo za nujno porabo
-                if f_item.get("expiry") or "hitro" in f_item.get("note", "").lower():
+                # Živila s kratkim/preteklim rokom uporabe (<= 7 dni) ali oznako nujnosti v opombi
+                if _is_urgent_fridge_item(f_item):
                     urgent_items.append(f_name)
 
         if not user_ingredients:

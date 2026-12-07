@@ -35,6 +35,10 @@ PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
+# Pred branjem GRPC_HOST / GRPC_PORT naložimo korensko datoteko .env
+from food_prices.env_loader import load_project_env
+load_project_env()
+
 from food_prices.processor import PriceDataProcessor
 from food_prices.protos import anti_wolt_pb2, anti_wolt_pb2_grpc
 

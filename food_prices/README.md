@@ -88,11 +88,16 @@ Vse končne točke vračajo podatke v standardnem formatu **JSON**:
 | Metoda | Endpoint | Opis |
 | :--- | :--- | :--- |
 | `GET` | `/` | Servira glavno HTML nadzorno ploščo z grafi Chart.js. |
+| `GET` | `/api/grpc-status` | Preveri dosegljivost gRPC strežnika (`127.0.0.1:50051`). |
+| `GET` | `/api/pipe-status` | Preveri stanje strežnika poimenovane cevi (`\\.\pipe\anti_wolt_matcher`). |
+| `POST` | `/api/pipe/match-recipes` | Prek poimenovane cevi poišče ujemajoče recepte v lokalni bazi in zalogi `data/zivila.xml`. |
 | `GET` | `/api/metadata` | Vrne metapodatke tabele, nabor let in seznam prehranskih kategorij. |
-| `GET` | `/api/prices` | Vrne filtrirane cene (parametri: `year`, `category`, `search`). |
-| `GET` | `/api/history` | Vrne časovno vrsto cen za izdelek (parameter: `product`). |
-| `GET` | `/api/inflation` | Vrne živila z največjo stopnjo podražitve (parametri: `start_year`, `end_year`, `limit`). |
-| `GET` | `/api/comparison` | Vrne podatke za Anti-Wolt primerjalnik domače hrane proti dostavi. |
+| `GET` | `/api/prices` | Prek gRPC vrne filtrirane cene (parametri: `year`, `category`, `search`). |
+| `GET` | `/api/history` | Prek gRPC vrne časovno vrsto cen za izdelek (parameter: `product`). |
+| `GET` | `/api/categories-trend` | Vrne letna povprečja cen po izbranih skupinah COICOP. |
+| `GET` | `/api/inflation` | Prek gRPC vrne živila z največjo stopnjo podražitve (parametri: `start_year`, `end_year`, `limit`). |
+| `GET` | `/api/comparison` | Prek gRPC vrne podatke za Anti-Wolt primerjalnik domače hrane proti dostavi. |
+| `GET` | `/api/stream/category-inflation` | SSE most za realnočasovno pretakanje podražitev iz gRPC (`StreamCategoryInflation`). |
 | `POST` | `/api/refresh` | Prisilno osveži `.px` datoteko neposredno iz strežnika SURS/OPSI. |
 | `POST` | `/api/ai-recipe` | Dinamično generira recept iz ostankov prek LLM modela (OpenRouter) in vrne deserializiran JSON. |
 
@@ -114,7 +119,7 @@ Modul vključuje naprednega kulinaričnega asistenta **Anti-Wolt AI Chef**, ki i
 
 ---
 
-## 5. Grafična vizualizacija (Chart.js) in dinamičnost
+## 6. Grafična vizualizacija (Chart.js) in dinamičnost
 
 V skladu z navodili naloge so vsi grafični prikazi **dinamični**:
 - Ob prvem obisku strani (`DOMContentLoaded`) skripta `static/js/dashboard.js` izvede asinhrone zahteve (`fetch()`) na API končne točke.
@@ -126,24 +131,29 @@ V skladu z navodili naloge so vsi grafični prikazi **dinamični**:
 
 ---
 
-## 6. Navodila za namestitev in zagon
+## 7. Navodila za namestitev in zagon
 
-### 6.1 Namestitev odvisnosti
+### 7.1 Namestitev odvisnosti
 V korenski mapi projekta namestite zahtevane pakete:
 ```bash
 pip install -r food_prices/requirements.txt
 ```
 
-### 6.2 Zagon gRPC strežnika in spletne aplikacije
+### 7.2 Zagon gRPC strežnika, poimenovane cevi in spletne aplikacije
 
-Aplikacija uporablja ločen gRPC strežnik (`0.0.0.0:50051`) in Flask spletni strežnik (`127.0.0.1:5000`), ki deluje kot gRPC odjemalec in SSE most za brskalnik.
+Aplikacija uporablja ločen gRPC strežnik (`0.0.0.0:50051`), samostojen strežnik poimenovane cevi (`\\.\pipe\anti_wolt_matcher`) in Flask spletni strežnik (`127.0.0.1:5000`), ki deluje kot odjemalec obeh procesov ter SSE most za brskalnik.
 
 1. **V prvem terminalu zaženite gRPC strežnik:**
 ```bash
 python -m food_prices.grpc_server
 ```
 
-2. **V drugem terminalu zaženite Flask spletno aplikacijo:**
+2. **V drugem terminalu zaženite strežnik poimenovane cevi:**
+```bash
+python -m food_prices.pipe_server
+```
+
+3. **V tretjem terminalu zaženite Flask spletno aplikacijo:**
 ```bash
 python -m food_prices.app
 ```
