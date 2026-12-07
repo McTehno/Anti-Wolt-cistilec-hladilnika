@@ -322,5 +322,29 @@ python -m food_prices.pipe_server
 python -m food_prices.app
 ```
 
+---
+
+## 13. Praktična naloga: Dogodkovno vodilo (RabbitMQ / AMQP)
+
+V sklopu naloge za dogodkovno vodene arhitekture je implementiran modul za asinhrono upravljanje pametnega hladilnika ([`data/zivila.xml`](data/zivila.xml)) prek posrednika **RabbitMQ** (`pika`):
+
+- **Topologija AMQP:** Direktna trajna izmenjava `anti_wolt_fridge` povezuje dve trajni vrsti:
+  1. `anti_wolt_fridge_commands` (`fridge.command`): Flask ob dodajanju, porabi ali brisanju živila zgolj objavi ukaz in takoj vrne HTTP `202 Accepted`.
+  2. `anti_wolt_fridge_notifications` (`fridge.notification`): samostojni delavec ([`food_prices/rabbit_worker.py`](food_prices/rabbit_worker.py)) z nastavitvijo `basic_qos(prefetch_count=1)` in ročnim `basic_ack` atomično posodobi [`data/zivila.xml`](data/zivila.xml), preveri Zero-Waste rok uporabe in objavi obvestilo.
+- **Posodobitve brez osveževanja strani:** Ozadni poslušalec v [`food_prices/rabbit_client.py`](food_prices/rabbit_client.py) bere obvestila ter jih prek SSE toka (`GET /api/stream/fridge-events`) potisne brskalniku, ki takoj posodobi tabelo hladilnika in dnevnik dogodkov.
+
+### 13.1 Zagon (Docker + delavec + Flask)
+```bash
+# 1. Zagon posrednika RabbitMQ (nadzorna plošča: http://localhost:15672, guest/guest)
+docker start anti-wolt-rabbitmq
+
+# 2. Terminal 1: Samostojni delavec RabbitMQ (lahko zaženete tudi 2 terminala za load balancing)
+python -m food_prices.rabbit_worker
+
+# 3. Terminal 2: Flask spletni vmesnik (http://127.0.0.1:5000)
+python -m food_prices.app
+```
+
+
 
 

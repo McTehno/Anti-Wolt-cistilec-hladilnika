@@ -1,15 +1,5 @@
-<?xml version="1.0" encoding="UTF-8"?>
+<?xml version='1.0' encoding='utf-8'?>
 <zivila>
-    <zivilo id="ziv-01">
-        <naziv>Sveže mleko 3.5%</naziv>
-        <kategorijaId>kat-01</kategorijaId>
-        <kolicina>1.0</kolicina>
-        <enota>l</enota>
-        <rokUporabe>2026-10-23</rokUporabe>
-        <ocenjenaCenaEur>1.29</ocenjenaCenaEur>
-        <datumVnosa>2026-10-18</datumVnosa>
-        <opomba>Hitro porabiti</opomba>
-    </zivilo>
     <zivilo id="ziv-02">
         <naziv>Grški jogurt</naziv>
         <kategorijaId>kat-01</kategorijaId>
@@ -18,17 +8,7 @@
         <rokUporabe>2026-10-28</rokUporabe>
         <ocenjenaCenaEur>1.98</ocenjenaCenaEur>
         <datumVnosa>2026-10-16</datumVnosa>
-        <opomba></opomba>
-    </zivilo>
-    <zivilo id="ziv-03">
-        <naziv>Sir Gauda</naziv>
-        <kategorijaId>kat-01</kategorijaId>
-        <kolicina>0.35</kolicina>
-        <enota>kg</enota>
-        <rokUporabe>2026-11-05</rokUporabe>
-        <ocenjenaCenaEur>3.49</ocenjenaCenaEur>
-        <datumVnosa>2026-10-15</datumVnosa>
-        <opomba>Zavito v folijo</opomba>
+        <opomba />
     </zivilo>
     <zivilo id="ziv-04">
         <naziv>Piščančji zrezki</naziv>
@@ -43,7 +23,7 @@
     <zivilo id="ziv-05">
         <naziv>Mleto mešano meso</naziv>
         <kategorijaId>kat-03</kategorijaId>
-        <kolicina>0.6</kolicina>
+        <kolicina>0.1</kolicina>
         <enota>kg</enota>
         <rokUporabe>2026-10-22</rokUporabe>
         <ocenjenaCenaEur>5.20</ocenjenaCenaEur>
@@ -53,22 +33,12 @@
     <zivilo id="ziv-06">
         <naziv>Paradižnik v grozdu</naziv>
         <kategorijaId>kat-02</kategorijaId>
-        <kolicina>0.8</kolicina>
+        <kolicina>0.3</kolicina>
         <enota>kg</enota>
         <rokUporabe>2026-10-25</rokUporabe>
         <ocenjenaCenaEur>2.10</ocenjenaCenaEur>
         <datumVnosa>2026-10-17</datumVnosa>
-        <opomba></opomba>
-    </zivilo>
-    <zivilo id="ziv-07">
-        <naziv>Mlada špinača</naziv>
-        <kategorijaId>kat-02</kategorijaId>
-        <kolicina>1.0</kolicina>
-        <enota>kos</enota>
-        <rokUporabe>2026-10-22</rokUporabe>
-        <ocenjenaCenaEur>1.49</ocenjenaCenaEur>
-        <datumVnosa>2026-10-18</datumVnosa>
-        <opomba>Pakiranje 200g</opomba>
+        <opomba />
     </zivilo>
     <zivilo id="ziv-08">
         <naziv>Rdeča čebula</naziv>
@@ -78,7 +48,7 @@
         <rokUporabe>2026-11-20</rokUporabe>
         <ocenjenaCenaEur>1.35</ocenjenaCenaEur>
         <datumVnosa>2026-10-10</datumVnosa>
-        <opomba></opomba>
+        <opomba />
     </zivilo>
     <zivilo id="ziv-09">
         <naziv>Špageti št. 5</naziv>
@@ -148,6 +118,6 @@
         <rokUporabe>2027-08-30</rokUporabe>
         <ocenjenaCenaEur>8.99</ocenjenaCenaEur>
         <datumVnosa>2026-08-01</datumVnosa>
-        <opomba></opomba>
+        <opomba />
     </zivilo>
 </zivila>

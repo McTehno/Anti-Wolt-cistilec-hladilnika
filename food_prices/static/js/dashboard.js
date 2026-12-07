@@ -14,19 +14,21 @@ let chartComparisonInstance = null;
 let chartHistoryInstance = null;
 let chartInflationInstance = null;
 
-// Shranjeni metapodatki in aktivna SSE povezava za gRPC stream
+// Shranjeni metapodatki in aktivni SSE povezavi (gRPC stream + RabbitMQ dogodki)
 let appMetadata = null;
 let activeInflationStream = null;
+let activeFridgeEventStream = null;
 
 // Ob zagonu dokumenta (DOMContentLoaded)
 document.addEventListener('DOMContentLoaded', async () => {
     console.log("Inicializacija nadzorne plošče Anti-Wolt ...");
 
-    // 1. Naloži začetne metapodatke (leta, kategorije) ter preveri gRPC in Named Pipe povezavo
+    // 1. Naloži začetne metapodatke (leta, kategorije) ter preveri gRPC, Named Pipe in RabbitMQ povezavo
     await Promise.all([
         initMetadataAndFilters(),
         checkGrpcStatus(),
-        checkPipeStatus()
+        checkPipeStatus(),
+        checkRabbitStatus()
     ]);
 
     // 2. Dinamično napolni grafe in tabelo ob nalaganju (podatki pridejo prek gRPC)
@@ -100,6 +102,40 @@ async function checkPipeStatus() {
     } catch (err) {
         console.error("Napaka pri preverjanju Named Pipe stanja:", err);
         text.textContent = 'Named Pipe napaka';
+        return false;
+    }
+}
+
+/**
+ * Preveri dosegljivost posrednika RabbitMQ in posodobi značko v glavi strani.
+ */
+async function checkRabbitStatus() {
+    const badge = document.getElementById('rabbit-status-badge');
+    const dot = document.getElementById('rabbit-status-dot');
+    const text = document.getElementById('rabbit-status-text');
+    const unavailableBox = document.getElementById('rabbit-unavailable-box');
+    if (!badge || !dot || !text) return false;
+
+    try {
+        const resp = await fetch('/api/rabbit-status');
+        const json = await resp.json();
+
+        if (json.connected) {
+            badge.className = 'inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-orange-900/90 text-orange-100 border border-orange-400';
+            dot.className = 'w-2 h-2 mr-1.5 bg-orange-300 rounded-full animate-pulse';
+            const pendingText = json.commands_pending > 0 ? ` (${json.commands_pending} v vrsti)` : '';
+            text.textContent = `RabbitMQ${pendingText}`;
+            if (unavailableBox) unavailableBox.classList.add('hidden');
+            return true;
+        } else {
+            badge.className = 'inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-rose-900/90 text-rose-100 border border-rose-500';
+            dot.className = 'w-2 h-2 mr-1.5 bg-rose-400 rounded-full';
+            text.textContent = 'RabbitMQ nedosegljiv';
+            return false;
+        }
+    } catch (err) {
+        console.error("Napaka pri preverjanju RabbitMQ stanja:", err);
+        text.textContent = 'RabbitMQ napaka';
         return false;
     }
 }
@@ -626,6 +662,9 @@ function setupEventListeners() {
 
     // 7. Povezava lokalnega iskalnika receptov prek poimenovane cevi (Named Pipe)
     initNamedPipeMatcher();
+
+    // 8. Povezava pametnega hladilnika v živo prek dogodkovnega vodila RabbitMQ + SSE
+    initRabbitFridge();
 }
 
 /**
@@ -1150,6 +1189,265 @@ function initNamedPipeMatcher() {
 
     // Tiho preverjanje stanja cevi na 5 sekund, da se značka samodejno osveži ob naknadnem zagonu procesa
     setInterval(checkPipeStatus, 5000);
+}
+
+/**
+ * Izriše seznam živil v tabeli pametnega hladilnika (`data/zivila.xml`).
+ */
+function renderFridgeTable(items) {
+    const tbody = document.getElementById('fridge-items-tbody');
+    const countBadge = document.getElementById('fridge-count-badge');
+    const urgentBadge = document.getElementById('fridge-urgent-badge');
+    if (!tbody) return;
+
+    const list = Array.isArray(items) ? items : [];
+    const urgentCount = list.filter(item => item.urgent).length;
+
+    if (countBadge) countBadge.textContent = `${list.length} živil`;
+    if (urgentBadge) urgentBadge.textContent = `${urgentCount} nujnih`;
+
+    if (list.length === 0) {
+        tbody.innerHTML = `
+            <tr>
+                <td colspan="5" class="px-3 py-6 text-center text-slate-400">Hladilnik je prazen. Dodajte novo živilo zgoraj.</td>
+            </tr>`;
+        return;
+    }
+
+    tbody.innerHTML = '';
+    list.forEach(item => {
+        const tr = document.createElement('tr');
+        tr.className = item.urgent ? 'bg-rose-50/40 hover:bg-rose-50 transition' : 'hover:bg-slate-50 transition';
+
+        const urgentTag = item.urgent
+            ? `<span class="ml-1.5 px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold">Nujno</span>`
+            : '';
+        const noteHtml = item.opomba
+            ? `<div class="text-[10px] text-slate-400">${escapeHtml(item.opomba)}</div>`
+            : '';
+
+        tr.innerHTML = `
+            <td class="px-3 py-2 font-medium text-slate-800">
+                <div>${escapeHtml(item.naziv)}${urgentTag}</div>
+                ${noteHtml}
+            </td>
+            <td class="px-3 py-2 text-slate-500">${escapeHtml(item.kategorija_naziv)}</td>
+            <td class="px-3 py-2 text-right font-mono font-semibold text-slate-700">${item.kolicina} ${escapeHtml(item.enota)}</td>
+            <td class="px-3 py-2 text-center font-mono ${item.urgent ? 'text-rose-700 font-semibold' : 'text-slate-500'}">
+                ${escapeHtml(item.rok_uporabe || '-')}
+            </td>
+            <td class="px-3 py-2 text-right whitespace-nowrap space-x-1">
+                <button type="button" class="btn-fridge-consume px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-semibold transition"
+                        data-id="${escapeHtml(item.id)}" title="Porabi 1 enoto">
+                    Porabi
+                </button>
+                <button type="button" class="btn-fridge-delete px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-semibold transition"
+                        data-id="${escapeHtml(item.id)}" title="Izbriši živilo">
+                    Izbriši
+                </button>
+            </td>
+        `;
+        tbody.appendChild(tr);
+    });
+}
+
+/**
+ * Doda prejeto RabbitMQ obvestilo na vrh dnevnika v živo (brez osveževanja strani).
+ */
+function prependFridgeEventCard(evt) {
+    const feed = document.getElementById('fridge-events-feed');
+    if (!feed || !evt) return;
+
+    // Odstranimo začetni namig, ko prispe prvi pravi dogodek
+    const placeholder = feed.querySelector('.italic');
+    if (placeholder) placeholder.remove();
+
+    const actionLabels = {
+        add: { label: 'DODANO', cls: 'bg-emerald-100 text-emerald-800' },
+        consume: { label: 'PORABLJENO', cls: 'bg-blue-100 text-blue-800' },
+        delete: { label: 'IZBRISANO', cls: 'bg-rose-100 text-rose-800' },
+    };
+    const meta = actionLabels[evt.action] || { label: String(evt.action || 'DOGODKI').toUpperCase(), cls: 'bg-slate-100 text-slate-700' };
+
+    const alertHtml = evt.alert
+        ? `<div class="mt-1.5 px-2 py-1 rounded bg-rose-50 border border-rose-200 text-[11px] text-rose-700 font-semibold">${escapeHtml(evt.alert)}</div>`
+        : '';
+
+    const card = document.createElement('div');
+    card.className = 'p-2.5 rounded-lg border border-slate-200 bg-slate-50/70 space-y-1';
+    card.innerHTML = `
+        <div class="flex items-center justify-between gap-2">
+            <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${meta.cls}">${meta.label}</span>
+            <span class="text-[10px] text-slate-400 font-mono">PID ${escapeHtml(evt.worker_pid)} • ${escapeHtml(evt.timestamp)}</span>
+        </div>
+        <p class="text-[11px] text-slate-700 font-medium">${escapeHtml(evt.message)}</p>
+        ${alertHtml}
+    `;
+
+    feed.prepend(card);
+    while (feed.children.length > 10) {
+        feed.removeChild(feed.lastElementChild);
+    }
+}
+
+/**
+ * Inicializira obrazec hladilnika, pošiljanje ukazov v RabbitMQ in SSE tok za posodobitve v živo.
+ */
+function initRabbitFridge() {
+    const addForm = document.getElementById('fridge-add-form');
+    const tbody = document.getElementById('fridge-items-tbody');
+    const catSelect = document.getElementById('fridge-select-category');
+    const expiryInput = document.getElementById('fridge-input-expiry');
+    const feedbackBox = document.getElementById('fridge-queue-feedback');
+    const unavailableBox = document.getElementById('rabbit-unavailable-box');
+    const unavailableMsg = document.getElementById('rabbit-unavailable-msg');
+    if (!addForm || !tbody) return;
+
+    // Privzeti rok uporabe nastavimo na čez 5 dni za hitro testiranje
+    if (expiryInput && !expiryInput.value) {
+        const d = new Date();
+        d.setDate(d.getDate() + 5);
+        expiryInput.value = d.toISOString().split('T')[0];
+    }
+
+    function showQueueFeedback(text) {
+        if (!feedbackBox) return;
+        feedbackBox.textContent = text;
+        feedbackBox.classList.remove('hidden');
+    }
+
+    function showRabbitError(msg) {
+        if (unavailableMsg) unavailableMsg.textContent = msg;
+        if (unavailableBox) unavailableBox.classList.remove('hidden');
+    }
+
+    async function loadInitialFridge() {
+        try {
+            const resp = await fetch('/api/fridge');
+            const json = await resp.json();
+            if (json.status !== 'success') return;
+
+            if (catSelect && json.categories) {
+                catSelect.innerHTML = '';
+                Object.entries(json.categories).forEach(([id, name]) => {
+                    const opt = document.createElement('option');
+                    opt.value = id;
+                    opt.textContent = name;
+                    catSelect.appendChild(opt);
+                });
+            }
+
+            renderFridgeTable(json.items || []);
+
+            const recent = (json.recent_events || []).slice().reverse();
+            recent.forEach(prependFridgeEventCard);
+        } catch (err) {
+            console.error("Napaka pri nalaganju hladilnika:", err);
+        }
+    }
+
+    // Vzpostavitev SSE povezave za prejemanje obdelanih obvestil iz RabbitMQ brez osveževanja strani
+    if (activeFridgeEventStream) {
+        activeFridgeEventStream.close();
+    }
+    activeFridgeEventStream = new EventSource('/api/stream/fridge-events');
+    activeFridgeEventStream.onmessage = (event) => {
+        try {
+            const data = JSON.parse(event.data);
+            if (Array.isArray(data.items)) {
+                renderFridgeTable(data.items);
+            }
+            prependFridgeEventCard(data);
+            if (feedbackBox) feedbackBox.classList.add('hidden');
+            checkRabbitStatus();
+        } catch (err) {
+            console.error("Napaka pri branju SSE obvestila RabbitMQ:", err);
+        }
+    };
+
+    // Ob kliku 'Dodaj' pošljemo ukaz v RabbitMQ (stran se ne osveži)
+    addForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const nameInput = document.getElementById('fridge-input-name');
+        const qtyInput = document.getElementById('fridge-input-qty');
+        const unitSelect = document.getElementById('fridge-select-unit');
+        const noteInput = document.getElementById('fridge-input-note');
+
+        const payload = {
+            naziv: nameInput.value.trim(),
+            kategorija_id: catSelect ? catSelect.value : 'kat-01',
+            kolicina: parseFloat(qtyInput.value || '1'),
+            enota: unitSelect ? unitSelect.value : 'kos',
+            rok_uporabe: expiryInput ? expiryInput.value : '',
+            opomba: noteInput ? noteInput.value.trim() : '',
+        };
+
+        try {
+            const resp = await fetch('/api/fridge/add', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            });
+            const json = await resp.json();
+
+            if (!resp.ok) {
+                if (resp.status === 503 || json.unavailable) {
+                    showRabbitError(json.message);
+                    await checkRabbitStatus();
+                } else {
+                    alert(json.message || 'Napaka pri pošiljanju v RabbitMQ.');
+                }
+                return;
+            }
+
+            if (unavailableBox) unavailableBox.classList.add('hidden');
+            showQueueFeedback(`${json.message} Čakam na delavca ...`);
+            nameInput.value = '';
+            if (noteInput) noteInput.value = '';
+            await checkRabbitStatus();
+        } catch (err) {
+            console.error('Napaka pri dodajanju prek RabbitMQ:', err);
+            showRabbitError('Povezava s strežnikom Flask ni uspela.');
+        }
+    });
+
+    // Delegirani kliki na gumba 'Porabi' in 'Izbriši' v tabeli hladilnika
+    tbody.addEventListener('click', async (e) => {
+        const btn = e.target.closest('.btn-fridge-consume, .btn-fridge-delete');
+        if (!btn) return;
+
+        const itemId = btn.getAttribute('data-id');
+        const action = btn.classList.contains('btn-fridge-consume') ? 'consume' : 'delete';
+
+        try {
+            const resp = await fetch('/api/fridge/action', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ id: itemId, action: action }),
+            });
+            const json = await resp.json();
+
+            if (!resp.ok) {
+                if (resp.status === 503 || json.unavailable) {
+                    showRabbitError(json.message);
+                    await checkRabbitStatus();
+                } else {
+                    alert(json.message || 'Napaka pri pošiljanju akcije v RabbitMQ.');
+                }
+                return;
+            }
+
+            if (unavailableBox) unavailableBox.classList.add('hidden');
+            showQueueFeedback(`${json.message} Čakam na delavca ...`);
+            await checkRabbitStatus();
+        } catch (err) {
+            console.error('Napaka pri akciji hladilnika prek RabbitMQ:', err);
+            showRabbitError('Povezava s strežnikom Flask ni uspela.');
+        }
+    });
+
+    loadInitialFridge();
+    setInterval(checkRabbitStatus, 5000);
 }
 
 

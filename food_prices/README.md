@@ -53,7 +53,10 @@ food_prices/
 ├── grpc_client.py       # gRPC odjemalec (stub), ki ga uporablja Flask
 ├── pipe_server.py       # Samostojni strežnik poimenovane cevi (\\.\pipe\anti_wolt_matcher)
 ├── pipe_client.py       # Odjemalec poimenovane cevi z obravnavo nedostopnosti in retry logiko
-├── app.py               # Spletni strežnik (Flask) kot gRPC/Named Pipe odjemalec + SSE most za brskalnik
+├── rabbit_client.py     # RabbitMQ odjemalec (objava ukazov, SSE poslušalec, bralnik zivila.xml)
+├── rabbit_worker.py     # Samostojni RabbitMQ delavec (prefetch=1, atomično posodabljanje zivila.xml)
+├── env_loader.py        # Centralizirano nalaganje korenske .env datoteke
+├── app.py               # Spletni strežnik (Flask) kot gRPC/Pipe/RabbitMQ prehod + SSE most za brskalnik
 ├── requirements.txt     # Odvisnosti modula
 │
 ├── protos/
@@ -91,6 +94,11 @@ Vse končne točke vračajo podatke v standardnem formatu **JSON**:
 | `GET` | `/api/grpc-status` | Preveri dosegljivost gRPC strežnika (`127.0.0.1:50051`). |
 | `GET` | `/api/pipe-status` | Preveri stanje strežnika poimenovane cevi (`\\.\pipe\anti_wolt_matcher`). |
 | `POST` | `/api/pipe/match-recipes` | Prek poimenovane cevi poišče ujemajoče recepte v lokalni bazi in zalogi `data/zivila.xml`. |
+| `GET` | `/api/rabbit-status` | Preveri dosegljivost posrednika RabbitMQ in število čakajočih ukazov v vrsti. |
+| `GET` | `/api/fridge` | Vrne trenutno vsebino `data/zivila.xml`, kategorije in zadnja obvestila iz RabbitMQ. |
+| `POST` | `/api/fridge/add` | Objavi ukaz za dodajanje živila v RabbitMQ vrsto (`202 Accepted`). |
+| `POST` | `/api/fridge/action` | Objavi ukaz za porabo (`consume`) ali brisanje (`delete`) živila v RabbitMQ vrsto (`202 Accepted`). |
+| `GET` | `/api/stream/fridge-events` | SSE tok za posodobitve pametnega hladilnika iz RabbitMQ brez osveževanja strani. |
 | `GET` | `/api/metadata` | Vrne metapodatke tabele, nabor let in seznam prehranskih kategorij. |
 | `GET` | `/api/prices` | Prek gRPC vrne filtrirane cene (parametri: `year`, `category`, `search`). |
 | `GET` | `/api/history` | Prek gRPC vrne časovno vrsto cen za izdelek (parameter: `product`). |
@@ -139,9 +147,14 @@ V korenski mapi projekta namestite zahtevane pakete:
 pip install -r food_prices/requirements.txt
 ```
 
-### 7.2 Zagon gRPC strežnika, poimenovane cevi in spletne aplikacije
+### 7.2 Zagon gRPC strežnika, poimenovane cevi, RabbitMQ delavca in spletne aplikacije
 
-Aplikacija uporablja ločen gRPC strežnik (`0.0.0.0:50051`), samostojen strežnik poimenovane cevi (`\\.\pipe\anti_wolt_matcher`) in Flask spletni strežnik (`127.0.0.1:5000`), ki deluje kot odjemalec obeh procesov ter SSE most za brskalnik.
+Aplikacija uporablja ločen gRPC strežnik (`0.0.0.0:50051`), strežnik poimenovane cevi (`\\.\pipe\anti_wolt_matcher`), RabbitMQ posrednik (`127.0.0.1:5672`) z delavcem ter Flask spletni strežnik (`127.0.0.1:5000`), ki deluje kot prehod in SSE most za brskalnik.
+
+0. **Zaženite RabbitMQ v Dockerju (če še ne teče):**
+```bash
+docker start anti-wolt-rabbitmq
+```
 
 1. **V prvem terminalu zaženite gRPC strežnik:**
 ```bash
@@ -153,7 +166,12 @@ python -m food_prices.grpc_server
 python -m food_prices.pipe_server
 ```
 
-3. **V tretjem terminalu zaženite Flask spletno aplikacijo:**
+3. **V tretjem terminalu zaženite RabbitMQ delavca:**
+```bash
+python -m food_prices.rabbit_worker
+```
+
+4. **V četrtem terminalu zaženite Flask spletno aplikacijo:**
 ```bash
 python -m food_prices.app
 ```

@@ -14,6 +14,7 @@ Aplikacija omogoča:
 import os
 import sys
 import json
+import queue
 import logging
 import grpc
 from flask import Flask, render_template, jsonify, request, Response, stream_with_context
@@ -32,6 +33,12 @@ from food_prices.client import SiStatClient
 from food_prices.ai_advisor import OpenRouterAiService, AiRecipeRecommendation
 from food_prices.grpc_client import AntiWoltGrpcClient
 from food_prices.pipe_client import AntiWoltPipeClient, PipeUnavailableError
+from food_prices.rabbit_client import (
+    RabbitFridgeClient,
+    RabbitUnavailableError,
+    load_categories_map,
+    load_fridge_items,
+)
 
 # Konfiguracija beleženja
 logging.basicConfig(level=logging.INFO)
@@ -50,6 +57,7 @@ processor = PriceDataProcessor()
 ai_service = OpenRouterAiService()
 grpc_client = AntiWoltGrpcClient()
 pipe_client = AntiWoltPipeClient()
+rabbit_client = RabbitFridgeClient()
 
 
 def _format_grpc_error(err: grpc.RpcError) -> tuple[str, int]:
@@ -157,6 +165,140 @@ def pipe_match_recipes():
     except Exception as exc:
         logger.error(f"Napaka pri komunikaciji prek poimenovane cevi: {exc}")
         return jsonify({"status": "error", "message": str(exc)}), 500
+
+
+@app.route('/api/rabbit-status', methods=['GET'])
+def get_rabbit_status():
+    """REST API: Preveri dosegljivost posrednika RabbitMQ in vrne število čakajočih ukazov."""
+    status_info = rabbit_client.get_status()
+    return jsonify({
+        "status": "success",
+        **status_info,
+    })
+
+
+@app.route('/api/fridge', methods=['GET'])
+def get_fridge_state():
+    """REST API: Vrne trenutno vsebino hladilnika (`data/zivila.xml`), kategorije in zadnja obvestila."""
+    try:
+        return jsonify({
+            "status": "success",
+            "items": load_fridge_items(),
+            "categories": load_categories_map(),
+            "recent_events": rabbit_client.get_recent_events(),
+        })
+    except Exception as exc:
+        logger.error(f"Napaka pri branju hladilnika XML: {exc}")
+        return jsonify({"status": "error", "message": str(exc)}), 500
+
+
+@app.route('/api/fridge/add', methods=['POST'])
+def enqueue_fridge_add():
+    """REST -> RabbitMQ: Objavi ukaz za dodajanje živila v vrsto brez čakanja na obdelavo."""
+    try:
+        payload = request.get_json() or {}
+        naziv = str(payload.get('naziv', '')).strip()
+        if not naziv:
+            return jsonify({"status": "error", "message": "Vnesite naziv živila."}), 400
+
+        try:
+            kolicina = float(payload.get('kolicina', 1))
+        except (TypeError, ValueError):
+            return jsonify({"status": "error", "message": "Količina mora biti število."}), 400
+        if kolicina <= 0:
+            return jsonify({"status": "error", "message": "Količina mora biti večja od 0."}), 400
+
+        try:
+            cena_eur = float(payload.get('cena_eur', 0.0) or 0.0)
+        except (TypeError, ValueError):
+            cena_eur = 0.0
+
+        command = {
+            "action": "add",
+            "naziv": naziv,
+            "kategorija_id": str(payload.get('kategorija_id', 'kat-01')).strip() or 'kat-01',
+            "kolicina": kolicina,
+            "enota": str(payload.get('enota', 'kos')).strip() or 'kos',
+            "rok_uporabe": str(payload.get('rok_uporabe', '')).strip(),
+            "cena_eur": cena_eur,
+            "opomba": str(payload.get('opomba', '')).strip(),
+        }
+        rabbit_client.publish_command(command)
+
+        return jsonify({
+            "status": "queued",
+            "transport": "RabbitMQ",
+            "message": f"Ukaz za dodajanje '{naziv}' je poslan v vrsto RabbitMQ.",
+        }), 202
+    except RabbitUnavailableError as err:
+        logger.warning(f"RabbitMQ nedosegljiv: {err}")
+        return jsonify({"status": "error", "unavailable": True, "message": str(err)}), 503
+    except Exception as exc:
+        logger.error(f"Napaka pri objavi ukaza v RabbitMQ: {exc}")
+        return jsonify({"status": "error", "message": str(exc)}), 500
+
+
+@app.route('/api/fridge/action', methods=['POST'])
+def enqueue_fridge_action():
+    """REST -> RabbitMQ: Objavi ukaz za porabo (`consume`) ali brisanje (`delete`) živila."""
+    try:
+        payload = request.get_json() or {}
+        item_id = str(payload.get('id', '')).strip()
+        action = str(payload.get('action', '')).strip().lower()
+
+        if not item_id:
+            return jsonify({"status": "error", "message": "Manjka ID živila."}), 400
+        if action not in ("consume", "delete"):
+            return jsonify({"status": "error", "message": "Dovoljeni akciji sta 'consume' ali 'delete'."}), 400
+
+        rabbit_client.publish_command({
+            "action": action,
+            "id": item_id,
+        })
+
+        return jsonify({
+            "status": "queued",
+            "transport": "RabbitMQ",
+            "message": f"Ukaz '{action}' za živilo {item_id} je poslan v vrsto RabbitMQ.",
+        }), 202
+    except RabbitUnavailableError as err:
+        logger.warning(f"RabbitMQ nedosegljiv: {err}")
+        return jsonify({"status": "error", "unavailable": True, "message": str(err)}), 503
+    except Exception as exc:
+        logger.error(f"Napaka pri objavi akcije hladilnika v RabbitMQ: {exc}")
+        return jsonify({"status": "error", "message": str(exc)}), 500
+
+
+@app.route('/api/stream/fridge-events', methods=['GET'])
+def stream_fridge_events_sse():
+    """
+    SSE most za asinhrona obvestila iz RabbitMQ (`anti_wolt_fridge_notifications`).
+    Brskalnik prejme posodobitve takoj ob dokončanju obdelave v delavcu brez osveževanja strani.
+    """
+    sub_q = rabbit_client.subscribe()
+
+    def event_generator():
+        try:
+            # Začetni komentar potrdi vzpostavitev SSE toka
+            yield ": connected\n\n"
+            while True:
+                try:
+                    event_payload = sub_q.get(timeout=15)
+                    yield f"data: {json.dumps(event_payload, ensure_ascii=False)}\n\n"
+                except queue.Empty:
+                    # Periodični keepalive ohranja odprto povezavo brez vpliva na UI
+                    yield ": keepalive\n\n"
+        finally:
+            rabbit_client.unsubscribe(sub_q)
+
+    return Response(
+        stream_with_context(event_generator()),
+        mimetype='text/event-stream',
+        headers={
+            'Cache-Control': 'no-cache',
+            'X-Accel-Buffering': 'no',
+        }
+    )
 
 
 @app.route('/api/metadata', methods=['GET'])
